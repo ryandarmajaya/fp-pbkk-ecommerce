@@ -1,0 +1,228 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CUSTOMER
+  SELLER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum StockReason {
+  INITIAL
+  RESTOCK
+  ADJUSTMENT
+  ORDER
+  CANCEL
+}
+
+// Pembeli, penjual, dan admin
+model User {
+  id                 String   @id @default(uuid())
+  email              String   @unique
+  name               String
+  password           String
+  role               Role     @default(CUSTOMER)
+  storeName          String?
+  phone              String?
+  emailNotifications Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  refreshTokens  RefreshToken[]
+  products       Product[]
+  cartItems      CartItem[]
+  ordersPlaced   Order[]          @relation("CustomerOrders")
+  ordersReceived Order[]          @relation("SellerOrders")
+  stockMovements StockMovement[]
+  statusChanges  OrderStatusHistory[]
+
+  @@map("users")
+}
+
+// Sesi login, hanya hash tokennya yang disimpan
+model RefreshToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Category {
+  id        String    @id @default(uuid())
+  name      String    @unique
+  code      String    @unique
+  createdAt DateTime  @default(now())
+  products  Product[]
+
+  @@map("categories")
+}
+
+// Produk penjual, dihapus dengan soft delete
+model Product {
+  id                String    @id @default(uuid())
+  sku               String    @unique
+  name              String
+  description       String
+  price             Int
+  stock             Int       @default(0)
+  isAvailable       Boolean   @default(true)
+  soldCount         Int       @default(0)
+  lowStockAlertedAt DateTime?
+  categoryId        String
+  category          Category  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  sellerId          String
+  seller            User      @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  deletedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  images         ProductImage[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+  stockMovements StockMovement[]
+
+  @@index([categoryId])
+  @@index([sellerId])
+  @@index([price])
+  @@index([createdAt])
+  @@map("products")
+}
+
+// Gambar produk, posisi 0 adalah gambar utama
+model ProductImage {
+  id           String   @id @default(uuid())
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  position     Int
+  createdAt    DateTime @default(now())
+
+  @@index([productId, position])
+  @@map("product_images")
+}
+
+// Riwayat keluar masuk stok
+model StockMovement {
+  id        String      @id @default(uuid())
+  productId String
+  product   Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  change    Int
+  stockAfter Int
+  reason    StockReason
+  note      String?
+  orderId   String?
+  order     Order?      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  actorId   String?
+  actor     User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt DateTime    @default(now())
+
+  @@index([productId, createdAt])
+  @@map("stock_movements")
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, productId])
+  @@map("cart_items")
+}
+
+// Satu order untuk satu penjual
+model Order {
+  id                 String      @id @default(uuid())
+  orderNumber        String      @unique
+  checkoutId         String
+  customerId         String
+  customer           User        @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  sellerId           String
+  seller             User        @relation("SellerOrders", fields: [sellerId], references: [id], onDelete: Restrict)
+  status             OrderStatus @default(PENDING)
+  total              Int
+  shippingName       String
+  shippingPhone      String
+  shippingAddress    String
+  shippingCity       String
+  shippingPostalCode String
+  note               String?
+  processingAt       DateTime?
+  shippedAt          DateTime?
+  deliveredAt        DateTime?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  items          OrderItem[]
+  history        OrderStatusHistory[]
+  stockMovements StockMovement[]
+
+  @@index([sellerId, status])
+  @@index([sellerId, createdAt])
+  @@index([customerId, createdAt])
+  @@index([checkoutId])
+  @@map("orders")
+}
+
+// Barang di order, nama dan harganya disalin saat checkout
+model OrderItem {
+  id          String  @id @default(uuid())
+  orderId     String
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName String
+  sku         String
+  unitPrice   Int
+  quantity    Int
+  subtotal    Int
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id          String       @id @default(uuid())
+  orderId     String
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  note        String?
+  changedById String?
+  changedBy   User?        @relation(fields: [changedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
